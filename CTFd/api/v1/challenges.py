@@ -657,8 +657,11 @@ class ChallengeAttempt(Resource):
         else:
             request_data = request.get_json()
 
+        # .get() 而不是 ["challenge_id"] 的好处是：如果前端没传这个字段，返回 None，程序不会崩溃报错
         challenge_id = request_data.get("challenge_id")
 
+        # 管理员在 CTFd 后台的 “自测沙盒” ——允许管理员在不影响正式比赛数据的情况下，安全地测试一道题的 Flag 是否正确。
+        # 它完美融合了权限控制、插件动态加载和历史兼容性处理，是 CTFd 中“预览功能”的核心实现。
         if current_user.is_admin():
             preview = request.args.get("preview", False)
             if preview:
@@ -721,7 +724,11 @@ class ChallengeAttempt(Resource):
             all_challenge_ids = {
                 c.id for c in Challenges.query.with_entities(Challenges.id).all()
             }
+            # 如果 requirements 里包含一个不存在的 ID（比如脏数据 999），取交集后会被自动剔除。
+            # 确保 prereqs 只包含真正存在于 challenges 表中的 ID。
             prereqs = set(requirements).intersection(all_challenge_ids)
+            # 集合（set）支持 >= 操作符，含义是“左集合是否包含右集合的所有元素”
+            # （即 prereqs 是否是 solve_ids 的子集）。
             if solve_ids >= prereqs:
                 pass
             else:
@@ -731,8 +738,8 @@ class ChallengeAttempt(Resource):
 
         # Anti-bruteforce / submitting Flags too quickly
         recent_fails = current_user.get_wrong_submissions_per_delta(user.account_id)
-        kpm = len(recent_fails)
-        kpm_limit = int(get_config("incorrect_submissions_per_min", default=10))
+        kpm = len(recent_fails) # 最近一分钟提交次数
+        kpm_limit = int(get_config("incorrect_submissions_per_min", default=10)) # 每分钟最大失败次数
         max_attempts_timeout = int(get_config("max_attempts_timeout", 300))
 
         # We want to expire recent_attempt_count around the same time as our oldest submission slides off
@@ -768,6 +775,7 @@ class ChallengeAttempt(Resource):
                     account_id=user.account_id, challenge_id=challenge_id
                 ).count()
 
+            # 总次数超了？
             if fails >= max_tries or recent_attempt_count >= max_tries:
                 if max_attempts_behavior == "timeout":
                     # We specifically override the outer time_delay because max_attempts timeout can be different than the minute
@@ -801,6 +809,7 @@ class ChallengeAttempt(Resource):
                     response_code,
                 )
 
+        # 提交太快？
         if kpm >= kpm_limit or recent_attempt_count >= kpm_limit:
             if ctftime():
                 chal_class.ratelimited(
